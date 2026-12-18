@@ -1,6 +1,5 @@
 
 const express = require("express");
-const OpenAI = require("openai");
 const cors = require("cors");
 
 const app = express();
@@ -8,32 +7,35 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: "2mb" }));
 
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY
-});
+const API_KEY = process.env.OPENROUTER_API_KEY;
+const API_URL = "https://openrouter.ai/api/v1/chat/completions";
 
-// Backend yoxlama
 app.get("/", (req, res) => {
   res.send("HN AI Backend is running!");
 });
 
 app.get("/health", (req, res) => {
-  res.json({
-    ok: true,
-    service: "HN AI Backend"
-  });
+  res.json({ status: "ok", service: "HN AI" });
 });
 
 // CHAT API
 app.post("/api/chat", async (req, res) => {
   try {
-    const { message, mode, history } = req.body || {};
+    if (!API_KEY) {
+      return res.status(500).json({
+        error: "OPENROUTER_API_KEY Render-də təyin edilməyib."
+      });
+    }
 
-    if (typeof message !== "string" || !message.trim()) {
+    const { message, mode, history } = req.body;
+
+    if (!message || typeof message !== "string") {
       return res.status(400).json({
         error: "Mesaj boş ola bilməz."
       });
     }
+
+    const thinking = mode === "think" || mode === "thinking";
 
     const previous = Array.isArray(history)
       ? history.slice(-12).filter(item =>
@@ -43,103 +45,70 @@ app.post("/api/chat", async (req, res) => {
         )
       : [];
 
-    const input = [
-      ...previous.map(item => ({
-        role: item.role,
-        content: item.content.slice(0, 8000)
-      })),
+    const messages = [
+      {
+        role: "system",
+        content: thinking
+          ? "Sən HN AI adlı dəqiq və ağıllı köməkçisən. Sualları diqqətlə təhlil et, hesablamaları yoxla və cavabı əsaslandırılmış, aydın şəkildə ver. Gizli düşüncə prosesini açıqlama."
+          : "Sən HN AI adlı sürətli, faydalı və mehriban köməkçisən. İstifadəçinin dilində qısa və dəqiq cavab ver."
+      },
+      ...previous,
       {
         role: "user",
-        content: message.trim().slice(0, 8000)
+        content: message.slice(0, 8000)
       }
     ];
 
-    // Hər iki rejim adını qəbul edir
-    const thinking =
-      mode === "think" || mode === "thinking";
-
-    const response = await openai.responses.create({
-      model: thinking ? "gpt-6.3-astra" : "gpt-6-luna",
-
-      input,
-
-      instructions:
-        "Sən HN AI adlı faydalı, dəqiq və mehriban süni intellektsən. İstifadəçinin dilində cavab ver. Kod yazanda dili göstərilən Markdown code block istifadə et.",
-
-      ...(thinking
-        ? {
-            reasoning: {
-              effort: "high"
-            }
-          }
-        : {})
+    const response = await fetch(API_URL, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${API_KEY}`,
+        "Content-Type": "application/json",
+        "X-Title": "HN AI"
+      },
+      body: JSON.stringify({
+        model: "openrouter/free",
+        messages,
+        temperature: thinking ? 0.4 : 0.7
+      })
     });
 
-    const answer = response.output_text || "";
+    const data = await response.json();
+
+    if (!response.ok) {
+      console.error("OpenRouter error:", data);
+
+      return res.status(response.status).json({
+        error: data.error?.message || "AI cavab verə bilmədi."
+      });
+    }
+
+    const answer = data.choices?.[0]?.message?.content;
 
     if (!answer) {
       return res.status(502).json({
-        error: "Model boş cavab qaytardı."
+        error: "AI boş cavab qaytardı. Yenidən yoxla."
       });
     }
 
     res.json({ answer });
 
   } catch (error) {
-    console.error("HN AI Chat Error:", error);
+    console.error("HN AI error:", error);
 
     res.status(500).json({
-      error: error.message || "AI cavab verə bilmədi."
+      error: "Server xətası: " + error.message
     });
   }
 });
 
-// AI IMAGE GENERATION API
-app.post("/api/image", async (req, res) => {
-  try {
-    const { prompt } = req.body || {};
-
-    if (typeof prompt !== "string" || !prompt.trim()) {
-      return res.status(400).json({
-        error: "Şəkil təsviri boş ola bilməz."
-      });
-    }
-
-    if (prompt.length > 4000) {
-      return res.status(400).json({
-        error: "Təsvir maksimum 4000 simvol ola bilər."
-      });
-    }
-
-    const result = await openai.images.generate({
-      model: "gpt-image-2",
-      prompt: prompt.trim(),
-      size: "1024x1024",
-      quality: "high"
-    });
-
-    const image = result.data?.[0]?.b64_json;
-
-    if (!image) {
-      return res.status(502).json({
-        error: "Şəkil nəticəsi alınmadı."
-      });
-    }
-
-    res.json({
-      image: "data:image/png;base64," + image
-    });
-
-  } catch (error) {
-    console.error("HN AI Image Error:", error);
-
-    res.status(500).json({
-      error: error.message || "Şəkil yaratmaq mümkün olmadı."
-    });
-  }
+// IMAGE API — hələlik deaktivdir
+app.post("/api/image", (req, res) => {
+  res.status(503).json({
+    error: "Şəkil yaratma üçün ayrıca şəkil modeli qoşulmalıdır. Bu funksiya hələ aktiv deyil."
+  });
 });
 
-// SERVER START
 const PORT = process.env.PORT || 3000;
 
 app.listen(PORT, "0.0.0.0", () => {
