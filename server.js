@@ -102,15 +102,67 @@ app.post("/api/chat", async (req, res) => {
   }
 });
 
-// IMAGE API — hələlik deaktivdir
-app.post("/api/image", (req, res) => {
-  res.status(503).json({
-    error: "Şəkil yaratma üçün ayrıca şəkil modeli qoşulmalıdır. Bu funksiya hələ aktiv deyil."
-  });
-});
+// IMAGE API — Cloudflare Workers AI
+app.post("/api/image", async (req, res) => {
+  try {
+    if (!process.env.APP_SECRET) {
+      return res.status(500).json({
+        error: "APP_SECRET Render-də təyin edilməyib."
+      });
+    }
 
-const PORT = process.env.PORT || 3000;
+    const prompt = typeof req.body?.prompt === "string"
+      ? req.body.prompt.trim()
+      : "";
 
-app.listen(PORT, "0.0.0.0", () => {
-  console.log("HN AI Backend started on port " + PORT);
+    if (!prompt) {
+      return res.status(400).json({
+        error: "Şəkil təsviri boş ola bilməz."
+      });
+    }
+
+    if (prompt.length > 2048) {
+      return res.status(400).json({
+        error: "Maksimum 2048 simvol."
+      });
+    }
+
+    const response = await fetch(
+      "https://hn-ai-image-api-8177.hn-ai-ktur315.workers.dev/api/image",
+      {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${process.env.APP_SECRET}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ prompt })
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      return res.status(response.status).json({
+        error: data.error || "Şəkil yaradıla bilmədi."
+      });
+    }
+
+    if (!data.success || !data.image) {
+      return res.status(502).json({
+        error: "Şəkil xidməti düzgün cavab qaytarmadı."
+      });
+    }
+
+    return res.json({
+      success: true,
+      image: data.image,
+      model: data.model || "FLUX.1 Schnell"
+    });
+
+  } catch (error) {
+    console.error("Image API error:", error);
+    return res.status(500).json({
+      error: "Şəkil yaratma zamanı server xətası."
+    });
+  }
 });
